@@ -556,10 +556,9 @@ The `sync` command synchronizes Keycloak roles, users, and permissions with your
 #### **example command file**
 ```python
 import logging
-from contextlib import contextmanager
 
 from django.core.management.base import BaseCommand
-from keycloak import KeycloakConnectionError, KeycloakGetError
+from keycloak import KeycloakConnectionError
 
 from keycloak_utils.sync.kc_admin import kc_admin
 from keycloak_utils.utils import schema_based
@@ -701,21 +700,6 @@ class Command(BaseCommand):
 
     def _validate_options(self, options): ...
 
-    @classmethod
-    @contextmanager
-    def update_event_listeners(cls, realm_name):
-        try:
-            attrs = kc_admin.get_realm(realm_name)
-            attrs |= {"eventsListeners": []}
-            kc_admin.update_realm(realm_name, attrs)
-        except KeycloakGetError:
-            pass
-        finally:
-            yield
-            attrs = kc_admin.get_realm(realm_name)
-            attrs |= {"eventsListeners": ["custom-event-listener", "jboss-logging"]}
-            kc_admin.update_realm(realm_name, attrs)
-
     @schema_based
     def handle(self, *args, **options):
         self._validate_options(options)
@@ -738,11 +722,10 @@ class Command(BaseCommand):
 
         self.realm_name = options["realm_name"]
 
-        with self.update_event_listeners(options["realm_name"]):
-            handler_routine = (
-                self.async_handle if options["delegate_celery"] else self.sync_handle
-            )
-            handler_routine(options)
+        handler_routine = (
+            self.async_handle if options["delegate_celery"] else self.sync_handle
+        )
+        handler_routine(options)
 
     def sync_handle(self, options):
         try:
