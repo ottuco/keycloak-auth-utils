@@ -419,6 +419,15 @@ in Keycloak.
 
 ## Release notes
 
+### 0.21.3
+
+* **`sync_keycloak` leaves the realm's event listeners alone.** It no longer empties
+  them during a sync and writes them back afterwards. That existed to stop the sync's
+  changes looping back through Keycloak's RabbitMQ publishing, which Keycloak no longer
+  does. Now a sync makes no realm-level writes for listeners, sign-ins during a sync
+  are still recorded, and listeners a realm has (such as `sentry`) are never
+  overwritten.
+
 ### 0.21.2
 
 * **Auth — sign in to the existing Django user whose username differs only in case.**
