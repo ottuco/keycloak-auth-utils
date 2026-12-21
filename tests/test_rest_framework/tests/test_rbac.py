@@ -1038,6 +1038,30 @@ class TestSyncWithoutAuthorization:
         assert kc.create_client.called
         assert kc.get_client_roles.called
 
+    def test_the_command_leaves_the_realms_event_listeners_alone(self, kc):
+        """#162366: nothing listens to sync changes any more, so the command never
+        empties and restores the realm's event listeners (a full-realm write)."""
+        from django.core.management import load_command_class
+
+        command = load_command_class("keycloak_utils.contrib.django", "sync_keycloak")
+        parser = command.create_parser("manage.py", "sync_keycloak")
+        options = vars(
+            parser.parse_args(
+                [
+                    "-migrate-base",
+                    "--server-url",
+                    "http://keycloak.invalid/",
+                    "--realm-name",
+                    "realm",
+                ]
+            )
+        )
+
+        command.handle(**options)
+
+        assert kc.create_client.called
+        kc.update_realm.assert_not_called()
+
     def test_on_by_default_the_full_sync_still_authorizes(self, poll_perms, kc):
         from keycloak_utils.sync.django.core import KeycloakRole
 
