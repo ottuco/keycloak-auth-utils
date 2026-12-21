@@ -1,8 +1,7 @@
 import logging
-from contextlib import contextmanager
 
 from django.core.management.base import BaseCommand, CommandError
-from keycloak import KeycloakConnectionError, KeycloakGetError
+from keycloak import KeycloakConnectionError
 
 from keycloak_utils.sync.kc_admin import kc_admin
 from keycloak_utils.utils import schema_based
@@ -173,43 +172,6 @@ class Command(BaseCommand):
 
     def _validate_options(self, options): ...
 
-    @classmethod
-    @contextmanager
-    def update_event_listeners(cls, realm_name):
-        # Pre-yield: silence listeners so sync events don't loop back.
-        original_listeners = None
-        try:
-            attrs = kc_admin.get_realm(realm_name)
-            original_listeners = attrs.get("eventsListeners", [])
-            attrs |= {"eventsListeners": []}
-            kc_admin.update_realm(realm_name, attrs)
-        except (KeycloakGetError, KeycloakConnectionError):
-            logger.warning(
-                "Could not disable event listeners for realm '%s' — "
-                "proceeding without disabling them.",
-                realm_name,
-            )
-
-        # Yield control to the sync body; restore listeners regardless of outcome.
-        try:
-            yield
-        finally:
-            try:
-                attrs = kc_admin.get_realm(realm_name)
-                restored = (
-                    original_listeners
-                    if original_listeners is not None
-                    else ["custom-event-listener", "jboss-logging"]
-                )
-                attrs |= {"eventsListeners": restored}
-                kc_admin.update_realm(realm_name, attrs)
-            except Exception as e:
-                logger.error(
-                    "Failed to restore event listeners for realm '%s': %s",
-                    realm_name,
-                    e,
-                )
-
     def handle(self, *args, **options):
         self._validate_options(options)
 
@@ -249,7 +211,7 @@ class Command(BaseCommand):
         # kc_admin is already live (initialized at module import time with
         # Django settings defaults), but the user may have passed --server-url,
         # --admin-username, etc. that differ from those defaults.  This call
-        # ensures update_event_listeners and all sync routines use the correct
+        # ensures the connection check and all sync routines use the correct
         # credentials.  sync_handle also calls initialize() — that second call
         # always creates a fresh KeycloakAdmin connection (harmless duplicate
         # when params are identical).
@@ -265,13 +227,10 @@ class Command(BaseCommand):
 
         @schema_based(schema=self.realm_name)
         def _run_sync():
-            with self.update_event_listeners(self.realm_name):
-                handler_routine = (
-                    self.async_handle
-                    if options["delegate_celery"]
-                    else self.sync_handle
-                )
-                handler_routine(options)
+            handler_routine = (
+                self.async_handle if options["delegate_celery"] else self.sync_handle
+            )
+            handler_routine(options)
 
         _run_sync()
 
