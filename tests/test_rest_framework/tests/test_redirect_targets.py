@@ -236,11 +236,12 @@ class TestCallbackView:
         monkeypatch.setattr(views.auth, "authenticate", lambda *a, **kw: user)
         request = _request(
             "/oidc/callback",
-            {"code": "auth-code", "session_state": "kc-session"},
+            {"code": "auth-code", "session_state": "kc-session", "state": "state-1"},
             session={
                 "session_next_url": "/dashboard",
                 "session_fail_url": "/error",
                 "session_challenge": "verifier",
+                "session_auth_state": "state-1",
             },
         )
 
@@ -472,8 +473,8 @@ class TestAllowedTargetsUnchanged:
         ("params", "session"),
         [
             pytest.param(
-                {"code": "auth-code", "session_state": "kc-session"},
-                {"session_challenge": "verifier"},
+                {"code": "auth-code", "session_state": "kc-session", "state": "s-1"},
+                {"session_challenge": "verifier", "session_auth_state": "s-1"},
                 id="auth",
             ),
             pytest.param({"error": "access_denied"}, {}, id="error"),

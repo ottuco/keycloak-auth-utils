@@ -12,7 +12,7 @@ from django.http import (
     HttpResponseRedirect,
 )
 from django.urls import reverse
-from django.utils.crypto import get_random_string
+from django.utils.crypto import constant_time_compare, get_random_string
 from django.utils.html import escape
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.views.generic import RedirectView, View
@@ -66,6 +66,21 @@ def _reject_disallowed_targets(
                 f"{field_name} parameter is not an allowed redirect target",
             )
     return None
+
+
+def _state_matches(request: HttpRequest, session_key: str) -> bool:
+    """
+    True if the callback's `state` equals the one stored under `session_key`.
+    The stored value is dropped either way, so a `state` is good for one callback.
+    """
+    expected: typing.Optional[str] = request.session.pop(session_key, None)
+    received: str = request.GET.get("state", "")
+    return bool(expected) and constant_time_compare(expected, received)
+
+
+def _loggable(value: str) -> str:
+    """`value` without line breaks, cut to 200 characters, for a log line."""
+    return "".join(value.splitlines())[:200]
 
 
 class AuthenticateView(View):
@@ -123,6 +138,10 @@ class AuthenticateView(View):
         )
         auth_params["code_challenge"] = code_challenge
         request.session["session_challenge"] = code_verifier
+
+        state: str = get_random_string(conf.KC_UTILS_OIDC_RANDOM_SIZE)
+        auth_params["state"] = state
+        request.session["session_auth_state"] = state
         request.session.save()
         redirect_url: str = f"{url}?{urlencode(auth_params)}"
 
@@ -152,7 +171,7 @@ class CallbackView(View):
             return rejected
 
         if "error" in request.GET:
-            log.error(request.GET["error"])
+            log.error(_loggable(request.GET["error"]))
             if request.user.is_authenticated:
                 auth.logout(request)
             url = f"{failure_url}?{urlencode({'error': request.GET['error']})}"
@@ -174,6 +193,11 @@ class CallbackView(View):
         failure_url: str,
     ) -> HttpResponse:
         url: str = failure_url
+        if not _state_matches(request, "session_auth_state"):
+            request.session.save()
+            url += f"?{urlencode({'error': 'OIDC authenticate callback, bad state error'})}"
+            return HttpResponseRedirect(url)
+
         code: str = request.GET["code"]
         session_challenge: str = request.session.pop("session_challenge", None)
         if not session_challenge:
@@ -204,14 +228,11 @@ class CallbackView(View):
         failure_url: str,
     ) -> HttpResponse:
         url: str = failure_url
-        state: str = request.GET["state"]
-        session_state: str = request.session.get("session_logout_state")
-        if state == session_state:
+        if _state_matches(request, "session_logout_state"):
             if request.user.is_authenticated:
                 auth.logout(request)
             url = next_url
         else:
-            request.session.pop("session_logout_state", None)
             request.session.save()
             url += f"?{urlencode({'error': 'OIDC logout callback, bad session state error'})}"
 

@@ -281,6 +281,24 @@ absolute URL on your public host is refused. Relative paths always work.
 host now get `400` until that host is listed above. Custom schemes such as
 `myapp://` are always refused; no setting allows them.
 
+#### OIDC `state`
+
+`oidc/login` sends Keycloak a random `state` (`KC_UTILS_OIDC_RANDOM_SIZE`
+characters) and keeps it in the session; `oidc/logout` already did the same for the
+logout leg. `oidc/callback` signs the user in, or out, only when the `state` that
+comes back matches the stored one, and drops the stored value after one use. A
+missing or different `state` redirects to the `error` target with an error, and the
+user is not signed in (or, on the logout leg, stays signed in).
+
+**Upgrading:** a login that was started before the upgrade, and comes back after it,
+has no stored `state` and ends on the `error` target once; signing in again works.
+A login must start at `oidc/login`: a callback for an authorization request your
+service builds itself is refused unless it stores the same `state` under
+`session_auth_state`.
+
+The `error` parameter of a callback is logged with its line breaks removed and cut
+to 200 characters. The redirect to the `error` target still carries the full value.
+
 ### 3. Permissions Endpoints
 
 The library provides two built-in DRF endpoints for querying permissions.
@@ -418,6 +436,16 @@ Authorization Services keeps it, with its policies and resources, until it is tu
 in Keycloak.
 
 ## Release notes
+
+### Unreleased
+
+* **OIDC `state` on the login leg (#161496).** `oidc/login` stores a random `state`
+  in the session and sends it; `oidc/callback` requires it to match on the code leg
+  and on the logout leg, and clears it after use. A missing or different `state`
+  ends on the `error` target and does not sign in. Logins in flight during the
+  upgrade fail once. See "OIDC `state`" above.
+* **The logged callback `error` is cut to 200 characters with line breaks removed**,
+  so a caller cannot forge log lines through it.
 
 ### 0.21.3
 
