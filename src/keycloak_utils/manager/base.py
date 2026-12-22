@@ -9,6 +9,9 @@ from ..errors import PublicKeyNotFound
 
 class BasePublicKeyManager:
     ttl: int = 60 * 60 * 24  # 1 day
+    # Timeouts in seconds for the call to Keycloak.
+    connect_timeout: float = 5
+    read_timeout: float = 10
     host: str
     realm: str
 
@@ -24,8 +27,20 @@ class BasePublicKeyManager:
     def url_realm(self) -> str:
         return f"https://{self.host}/auth/realms/{self.realm}"
 
+    def get_timeout(self) -> tuple[float, float]:
+        """``(connect, read)`` timeout of the call to Keycloak, in seconds."""
+        return self.connect_timeout, self.read_timeout
+
     def get_fresh_key_from_upstream(self) -> str:
-        response = requests.get(self.url_realm)
+        try:
+            response = requests.get(self.url_realm, timeout=self.get_timeout())
+        except requests.RequestException as e:
+            # The error names the realm only: it can reach the API response.
+            msg = (
+                f"Public key for Keycloak realm `{self.realm}` could not be "
+                f"fetched ({e.__class__.__name__})."
+            )
+            raise PublicKeyNotFound(msg) from e
         if response.status_code != 200:
             msg = f"Public key for Keycloak realm `{self.realm}` not found."
             raise PublicKeyNotFound(msg)

@@ -1,8 +1,9 @@
 from asgiref.sync import sync_to_async
 
+from ..errors import JWTSignatureError
 from ..manager.fastapi import AsyncFastAPIKeyManager, FastAPIKeyManager
 from ..utils import verify_token
-from .base import BaseTokenVerifier, IssuerSetting, expected_issuers
+from .base import BaseTokenVerifier, IssuerSetting, expected_issuers, log_key_refresh
 
 
 class AsyncFastAPITokenVerifier:
@@ -26,8 +27,21 @@ class AsyncFastAPITokenVerifier:
         self.manager = AsyncFastAPIKeyManager(host=host, realm=realm)
 
     async def get_claims(self, force: bool = False) -> dict:
-        """Verify the token asynchronously using the public key."""
+        """Verify the token asynchronously using the public key.
 
+        On a signature that does not match the cached key the key is fetched
+        once more and the token checked again.
+        """
+
+        try:
+            return await self.verify_with_key(force=force)
+        except JWTSignatureError:
+            if force:
+                raise
+            log_key_refresh(self.realm)
+            return await self.verify_with_key(force=True)
+
+    async def verify_with_key(self, force: bool = False) -> dict:
         public_key = await self.manager.get_key(force=force)
         return await sync_to_async(verify_token)(
             access_token=self.access_token,

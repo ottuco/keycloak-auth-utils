@@ -97,7 +97,10 @@ class TestAuthenticationAPI:
         response = view(drf_request)
         assert response.status_code == 200
         assert response.data["user"] == "john@test.dev"
-        mock_.assert_called_once_with("https://localhost:8088/auth/realms/test-realm")
+        mock_.assert_called_once_with(
+            "https://localhost:8088/auth/realms/test-realm",
+            timeout=(5, 10),
+        )
 
     @mock.patch("requests.get")
     def test_dynamic_realm_refuses_a_token_of_another_realm(self, mock_):
