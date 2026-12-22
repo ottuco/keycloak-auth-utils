@@ -419,6 +419,23 @@ in Keycloak.
 
 ## Release notes
 
+### Unreleased
+
+* **The Celery sync task carries no Keycloak admin credential** (#161495).
+  `sync_keycloak -delegate-celery` sends `(classpath, *args)` with `realm_name` as a
+  keyword; the worker signs in with its own `KC_UTILS_KC_SERVER_URL` and
+  `KC_UTILS_KC_ADMIN_*` settings, which must now be set on the worker. `--server-url`
+  and `--admin-*` given on the command line no longer reach the worker (the command
+  logs a warning when they differ from the settings). Synchronous mode is unchanged.
+  Upgrade the workers before, or together with, the processes that send the task: an
+  older worker cannot run the new message.
+* For this release only, the task still accepts the old leading `kc_admin_config`
+  argument: it logs that the argument is deprecated and its password ignored, and uses
+  only its `realm_name`.
+* **The task runs only allowed classes.** The library's own sync routines, plus the
+  paths in the new setting `KC_UTILS_SYNC_ALLOWED_CLASSES`. Any other class path raises
+  `SyncClassNotAllowed` and is logged, before anything is imported.
+
 ### 0.21.3
 
 * **`sync_keycloak` leaves the realm's event listeners alone.** It no longer empties
@@ -543,6 +560,7 @@ These environment variables are required for integrating Keycloak utilities into
 | `KC_UTILS_CONSUMER_QUEUES`     | `{}`                      | The dictionary of queues that needs to be created and synced keys are types, values are lists of queue names. |
 | `KC_UTILS_MESSAGE_MAX_RETRIES` | `10`                      | Integer defining the maximum rertries of a failed message before discpose, defaults to `10`                   |
 | `KC_UTILS_PREDEFINED_ROLES_PROVIDER` | ``                      |String pointing to the resolver responsible of returning predefined roles to kc_lib, Should be set or else lib will raise an error if predefined roles sync class is called|
+| `KC_UTILS_SYNC_ALLOWED_CLASSES` | `[]`                     | Dotted paths of a project's own sync classes the Celery sync task may run, besides the library's routines. |
 
 ### **Why These Settings Are Necessary**
 
@@ -760,16 +778,13 @@ class Command(BaseCommand):
         TASK = "keycloak_utils.sync.run_sync_routine_by_class_name"
         from celery import current_app
 
-        self.kc_admin_config |= {"realm_name": options["realm_name"]}
-
         for option, config in self.sync_routines.items():
             if options.get(option):
-                task_args = [self.kc_admin_config, config["classpath"]] + config[
-                    "extra_args"
-                ](self)
+                task_args = [config["classpath"]] + config["extra_args"](self)
                 task = current_app.send_task(
                     TASK,
                     args=tuple(task_args),
+                    kwargs={"realm_name": options["realm_name"]},
                     soft_time_limit=config.get("soft_time_limit"),
                 )
 
@@ -832,7 +847,9 @@ python manage.py sync_keycloak \
 - `--migrate-predefined-groups`: Migrate predefined roles from Django to Keycloak.
 - `-adopt-predefined-groups`: The same, and records the existing predefined groups that still match the provider. Run once when adopting `KC_UTILS_SEEDED_ROLE_MODEL`.
 - `-migrate-role-perms-mapper`: Sync the role-permissions protocol mapper to the frontend client (can be run standalone).
-- `-delegate-celery`: Delegates the task to a celery worker
+- `-delegate-celery`: Delegates the task to a celery worker. The worker connects with its
+  own `KC_UTILS_KC_SERVER_URL` and `KC_UTILS_KC_ADMIN_*` settings: `--server-url` and the
+  `--admin-*` options do not reach it.
 - `--realm-name`: Specify the Keycloak realm to operate on.
 - `--clients`: Specify the clients that needs to be created noting that core and frontend are created by default
 
@@ -841,32 +858,25 @@ python manage.py sync_keycloak \
 current_app.send_task(
     "keycloak_utils.sync.run_sync_routine_by_class_name",
     args=(
-        kc_admin_config,
-        "{class_name}",
+        "keycloak_utils.sync.django.core.{class_name}",
         *args,
     ),
+    kwargs={"realm_name": realm_name},
     soft_time_limit=1000,
 )
 ```
 **args are:**
-- **kc_admin_config**: the config to connect to kc instance and select realm eg:
-```python
-kc_admin_config = {
-    "server_url": options["server_url"],
-    "username": options["admin_username"],
-    "password": options["admin_secret"],
-    "client_id": options["admin_id"],
-    "user_realm_name": options["admin_realm"],
-    "realm_name": options["realm_name"],
-}
-```
-- **class_name**: the name of the class that needs to be invoked can be one of:
-  - KeycloakBase: to sync base
-  - KeycloakPermission: to sync perms
-  - KeycloakUser: to sync users
-  - KeycloakRole: to sync roles
+- **classpath**: the dotted path of the sync class to run. The task runs only the
+  library's routines (`KeycloakBase`, `KeycloakPermission`, `KeycloakRole`,
+  `KeycloakRoleName`, `KeycloakRolePermsMapper`, `KeycloakPredefinedRole`,
+  `KeycloakPredefinedRoleAdoption`, `KeycloakUser`, all under
+  `keycloak_utils.sync.django.core`) and the paths listed in
+  `KC_UTILS_SYNC_ALLOWED_CLASSES`. Any other path raises `SyncClassNotAllowed` and is
+  logged; nothing is imported.
+- **realm_name** (keyword): the realm to sync.
 
-please provide these classes as strings to dynamically retrieve from inside lib
+No credential is sent. The worker signs in to Keycloak with its own
+`KC_UTILS_KC_SERVER_URL` and `KC_UTILS_KC_ADMIN_*` settings, so set them on the worker.
 
 - **args**: are arguments needed for class to function correctly
   - for base it's the clients that needs to be created those are passed via cli argvs

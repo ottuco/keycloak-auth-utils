@@ -153,6 +153,13 @@ KC_UTILS_SYNC_AUTHORIZATION: bool = getattr(
     settings, "KC_UTILS_SYNC_AUTHORIZATION", True
 )
 
+# Dotted paths of a project's own sync classes the Celery sync task may run, on top of
+# the library's routines. The task imports nothing that is not on this list or the
+# library's.
+KC_UTILS_SYNC_ALLOWED_CLASSES = getattr(settings, "KC_UTILS_SYNC_ALLOWED_CLASSES", [])
+if isinstance(KC_UTILS_SYNC_ALLOWED_CLASSES, str):
+    KC_UTILS_SYNC_ALLOWED_CLASSES = [KC_UTILS_SYNC_ALLOWED_CLASSES]
+
 KC_UTILS_PERMISSIONS_PAGINATION_CLASS: type | None = getattr(
     settings,
     "KC_UTILS_PERMISSIONS_PAGINATION_CLASS",
