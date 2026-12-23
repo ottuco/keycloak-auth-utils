@@ -473,6 +473,9 @@ in Keycloak.
   name than the host the service uses.
 * `verify_token` takes a new optional `issuer` argument; without it the issuer is
   not checked, as before.
+* A backend with its own `verifier` class keeps working: `issuer` is passed to it only
+  when `kc_issuer` is set. Such a class must check `iss` itself: the new check is in
+  the library's verifiers.
 * **Upgrade on purpose:** before you bump, compare the `iss` of a normal token with
   `https://<KC_UTILS_KC_HOST>/auth/realms/<realm>`. If they differ (Keycloak reached
   under more than one name), set `KC_UTILS_KC_ISSUER` in the same deploy, or every
