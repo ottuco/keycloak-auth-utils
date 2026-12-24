@@ -134,16 +134,23 @@ class BaseKCAuthBackend:
         """
         return claims
 
+    def get_verifier_kwargs(self, token: str) -> dict:
+        kwargs = {
+            "access_token": token,
+            "host": self.kc_host,
+            "realm": self.kc_realm,
+            "algorithms": self.kc_algorithms,
+            "audience": self.kc_audience,
+        }
+        # Only when set: a service's own verifier may not take ``issuer``. The
+        # library's verifiers check the issuer without it too.
+        if self.kc_issuer:
+            kwargs["issuer"] = self.kc_issuer
+        return kwargs
+
     def verify_access_token(self, token: str) -> dict:
         try:
-            verifier = self.verifier(
-                access_token=token,
-                host=self.kc_host,
-                realm=self.kc_realm,
-                algorithms=self.kc_algorithms,
-                audience=self.kc_audience,
-                issuer=self.kc_issuer,
-            )
+            verifier = self.verifier(**self.get_verifier_kwargs(token))
             claims = verifier.get_claims()
             return self.post_authenticate_hooks(claims)
         except JWTDecodeError as e:
