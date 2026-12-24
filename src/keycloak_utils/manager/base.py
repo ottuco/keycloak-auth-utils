@@ -95,9 +95,20 @@ class BasePublicKeyManager:
         self.set_key(key, *args, **kwargs)
         return key
 
+    def refresh_key(self, *args, **kwargs) -> str:
+        """
+        Fetch the realm key and put it in place of the cached one. The fetch
+        comes first: when it fails, the cached key stays, so one token with a
+        bad signature cannot leave the realm without a key while Keycloak is down.
+        """
+        key = self.get_fresh_pem_key()
+        self.clear_cache(*args, **kwargs)
+        self.set_key(key, *args, **kwargs)
+        return key
+
     def get_key(self, force: bool = False, *args, **kwargs) -> str:
         if force:
-            self.clear_cache(*args, **kwargs)
+            return self.refresh_key(*args, **kwargs)
         return self.get_or_set_key(*args, **kwargs)
 
 
@@ -149,5 +160,11 @@ class BaseAsyncPublicKeyManager(BasePublicKeyManager):
     # type: ignore[override]
     async def get_key(self, force: bool = False, *args, **kwargs) -> str:
         if force:
-            await self.clear_cache(*args, **kwargs)
+            return await self.refresh_key(*args, **kwargs)
         return await self.get_or_set_key(*args, **kwargs)
+
+    async def refresh_key(self, *args, **kwargs) -> str:  # type: ignore[override]
+        # Fetch first, as in the base class: a failed fetch keeps the cached key.
+        key = await self.get_fresh_pem_key()
+        await self.set_key(key, *args, **kwargs)
+        return key

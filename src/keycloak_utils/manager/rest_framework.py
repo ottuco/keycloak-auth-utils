@@ -39,6 +39,10 @@ class DjangoKeyManager(BasePublicKeyManager):
         cache.set(self.cache_key, key, timeout=self.ttl)
         return key
 
+    def refresh_key(self, *args, **kwargs) -> str:
+        # cache.set replaces the key in one step, so no worker sees it missing.
+        return self.set_key(self.get_fresh_pem_key(), *args, **kwargs)
+
     def clear_cache(self, *args, **kwargs):
         cache.delete(self.cache_key)
 

@@ -13,7 +13,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from keycloak_utils.errors import JWTDecodeError
+from keycloak_utils.errors import JWTDecodeError, PublicKeyNotFound
 from keycloak_utils.manager.fastapi import AsyncFastAPIKeyManager
 from keycloak_utils.verifier.fastapi import AsyncFastAPITokenVerifier
 
@@ -116,3 +116,33 @@ class TestAsyncKeyRotation:
     def test_async_manager_keeps_its_own_ttl(self):
         assert AsyncFastAPIKeyManager(host=HOST, realm=REALM).ttl == 60 * 60 * 24
         assert AsyncFastAPIKeyManager(host=HOST, realm=REALM, ttl=30).ttl == 30
+
+
+class TestAsyncKeycloakDown:
+    """A refresh that fails must leave the cached key: good tokens keep passing."""
+
+    def test_good_token_passes_after_a_forged_one(self, old_key, rotated_key):
+        async def go():
+            manager = AsyncFastAPIKeyManager(host=HOST, realm=REALM)
+            pem = f"-----BEGIN PUBLIC KEY-----\n{old_key[1]}\n-----END PUBLIC KEY-----"
+            await manager.set_key(pem)
+
+            def verifier(token):
+                return AsyncFastAPITokenVerifier(
+                    access_token=token,
+                    host=HOST,
+                    realm=REALM,
+                    algorithms=["RS256"],
+                    audience=AUDIENCE,
+                )
+
+            with pytest.raises(PublicKeyNotFound):
+                await verifier(make_token(rotated_key[0])).get_claims()
+            assert await manager.get_key_from_cache() == pem
+            return await verifier(make_token(old_key[0])).get_claims()
+
+        upstream = mock.AsyncMock(side_effect=PublicKeyNotFound("down"))
+        with mock.patch(get_fresh_key_from_upstream, new=upstream):
+            claims = asyncio.run(go())
+        assert claims["sub"] == "user-1"
+        assert upstream.await_count == 1

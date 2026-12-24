@@ -221,7 +221,6 @@ class TestRefreshLimit:
             with pytest.raises(PublicKeyNotFound):
                 verifier.get_claims()
         assert up.call_count == 1
-        cache_key_of_realm(old_key[1])
         with pytest.raises(JWTDecodeError) as e:
             get_claims(forged, old_key[1])
         assert e.value.upstream.call_count == 0
@@ -252,6 +251,67 @@ class TestRefreshLimit:
         assert BasePublicKeyManager(host=HOST, realm="other").claim_refresh()
         clock[0] += 60
         assert manager.claim_refresh()
+
+
+class TestKeycloakDown:
+    """A refresh that fails must leave the cached key: good tokens keep passing."""
+
+    def forged_token_while_down(self, stranger_key):
+        down = PublicKeyNotFound("down")
+        with mock.patch(get_fresh_key_from_upstream, side_effect=down) as up:
+            verifier = DjangoTokenVerifier(
+                access_token=make_token(stranger_key[0]),
+                host=HOST,
+                realm=REALM,
+                algorithms=["RS256"],
+                audience=AUDIENCE,
+            )
+            with pytest.raises(PublicKeyNotFound):
+                verifier.get_claims()
+        return up
+
+    def test_failed_refresh_keeps_the_cached_key(self, old_key, stranger_key):
+        cache_key_of_realm(old_key[1])
+        upstream = self.forged_token_while_down(stranger_key)
+        assert upstream.call_count == 1
+        manager = DjangoKeyManager(host=HOST, realm=REALM)
+        assert manager.get_key_from_cache() == pem(old_key[1])
+
+    def test_good_token_passes_after_a_forged_one(self, old_key, stranger_key):
+        cache_key_of_realm(old_key[1])
+        self.forged_token_while_down(stranger_key)
+        down = PublicKeyNotFound("down")
+        with mock.patch(get_fresh_key_from_upstream, side_effect=down) as up:
+            verifier = DjangoTokenVerifier(
+                access_token=make_token(old_key[0]),
+                host=HOST,
+                realm=REALM,
+                algorithms=["RS256"],
+                audience=AUDIENCE,
+            )
+            assert verifier.get_claims()["sub"] == "user-1"
+        assert up.call_count == 0
+
+    def test_forced_get_key_keeps_the_key_when_the_fetch_fails(self, old_key):
+        manager = DjangoKeyManager(host=HOST, realm=REALM)
+        manager.set_key(pem(old_key[1]))
+        down = PublicKeyNotFound("down")
+        with mock.patch(get_fresh_key_from_upstream, side_effect=down):
+            with pytest.raises(PublicKeyNotFound):
+                manager.get_key(force=True)
+        assert manager.get_key_from_cache() == pem(old_key[1])
+
+    def test_base_manager_keeps_the_key_when_the_fetch_fails(self, old_key):
+        manager = BasePublicKeyManager(host=HOST, realm=REALM)
+        with mock.patch(get_fresh_key_from_upstream, return_value=old_key[1]):
+            assert manager.get_key() == pem(old_key[1])
+        down = PublicKeyNotFound("down")
+        with mock.patch(get_fresh_key_from_upstream, side_effect=down) as up:
+            with pytest.raises(PublicKeyNotFound):
+                manager.get_key(force=True)
+            assert manager.get_key() == pem(old_key[1])
+        assert up.call_count == 1
+        manager.clear_cache()
 
 
 class TestBeforeAfter:
