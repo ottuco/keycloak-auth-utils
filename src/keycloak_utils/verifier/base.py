@@ -79,18 +79,22 @@ class BaseTokenVerifier:
         Verify the token using Public Key
 
         On a signature that does not match the cached key (the realm key may have
-        been rotated) the key is fetched once more and the token checked again.
+        been rotated) the key is fetched once more and the token checked again,
+        at most once per realm in the manager's refresh interval.
         """
         try:
             return self.verify_with_key(force=force)
         except JWTSignatureError:
-            if force:
+            if force or not self.get_manager().claim_refresh():
                 raise
             log_key_refresh(self.realm)
             return self.verify_with_key(force=True)
 
+    def get_manager(self) -> BasePublicKeyManager:
+        return self.manager(host=self.host, realm=self.realm)
+
     def verify_with_key(self, force: bool = False) -> dict:
-        manager = self.manager(host=self.host, realm=self.realm)
+        manager = self.get_manager()
         public_key = manager.get_key(force=force)
         return verify_token(
             access_token=self.access_token,

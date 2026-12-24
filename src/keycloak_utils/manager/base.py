@@ -1,4 +1,6 @@
 import asyncio
+import threading
+import time
 import typing
 from functools import lru_cache
 
@@ -12,6 +14,11 @@ class BasePublicKeyManager:
     # Timeouts in seconds for the call to Keycloak.
     connect_timeout: float = 5
     read_timeout: float = 10
+    # Seconds between two key fetches that a bad token signature may cause, per
+    # realm. 0 turns the limit off.
+    refresh_interval: float = 60
+    _refreshed_at: dict = {}
+    _refresh_lock = threading.Lock()
     host: str
     realm: str
 
@@ -30,6 +37,27 @@ class BasePublicKeyManager:
     def get_timeout(self) -> tuple[float, float]:
         """``(connect, read)`` timeout of the call to Keycloak, in seconds."""
         return self.connect_timeout, self.read_timeout
+
+    def get_refresh_interval(self) -> float:
+        return self.refresh_interval
+
+    def claim_refresh(self) -> bool:
+        """
+        Whether a bad signature may fetch the realm key now. Anyone can send a
+        token with a bad signature, so without a limit each one costs a call to
+        Keycloak. A fetch that fails uses the turn up as well.
+        """
+        interval = self.get_refresh_interval()
+        if interval <= 0:
+            return True
+        key = (self.host, self.realm)
+        now = time.monotonic()
+        with self._refresh_lock:
+            last = self._refreshed_at.get(key)
+            if last is not None and now - last < interval:
+                return False
+            self._refreshed_at[key] = now
+            return True
 
     def get_fresh_key_from_upstream(self) -> str:
         try:

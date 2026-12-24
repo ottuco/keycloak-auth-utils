@@ -30,13 +30,14 @@ class AsyncFastAPITokenVerifier:
         """Verify the token asynchronously using the public key.
 
         On a signature that does not match the cached key the key is fetched
-        once more and the token checked again.
+        once more and the token checked again, at most once per realm in the
+        manager's refresh interval.
         """
 
         try:
             return await self.verify_with_key(force=force)
         except JWTSignatureError:
-            if force:
+            if force or not self.manager.claim_refresh():
                 raise
             log_key_refresh(self.realm)
             return await self.verify_with_key(force=True)

@@ -88,8 +88,10 @@ def stranger_key():
 def clear_key_cache(monkeypatch):
     monkeypatch.setattr(conf, "KC_UTILS_KC_ISSUER", None, raising=False)
     cache.clear()
+    BasePublicKeyManager._refreshed_at.clear()
     yield
     cache.clear()
+    BasePublicKeyManager._refreshed_at.clear()
 
 
 def make_token(private_key, **overrides) -> str:
@@ -143,7 +145,7 @@ class TestKeyRotation:
         with pytest.raises(JWTDecodeError) as e:
             get_claims(make_token(old_key[0]), rotated_key[1])
         assert "Signature verification failed" in str(e.value)
-        assert e.value.upstream.call_count == 1, "one more fetch, then a refusal"
+        assert e.value.upstream.call_count == 0, "refused on the new key, no fetch"
 
     def test_second_signature_failure_is_a_normal_refusal(self, old_key, stranger_key):
         """A token no realm key signed: one refresh, then refused, no loop."""
@@ -181,6 +183,75 @@ class TestKeyRotation:
         with mock.patch(get_fresh_key_from_upstream, return_value=rotated_key[1]):
             with pytest.raises(AuthInterruptedError):
                 backend.verify_access_token(make_token(old_key[0]))
+
+
+class TestRefreshLimit:
+    """Anyone can send a bad signature, so it may fetch the key once a minute."""
+
+    def test_second_bad_signature_does_not_fetch_again(self, old_key, stranger_key):
+        forged = make_token(stranger_key[0])
+        cache_key_of_realm(old_key[1])
+        with pytest.raises(JWTDecodeError) as first:
+            get_claims(forged, old_key[1])
+        with pytest.raises(JWTDecodeError) as second:
+            get_claims(forged, old_key[1])
+        assert first.value.upstream.call_count == 1
+        assert second.value.upstream.call_count == 0
+
+    def test_valid_token_still_passes_inside_the_interval(self, old_key, stranger_key):
+        cache_key_of_realm(old_key[1])
+        with pytest.raises(JWTDecodeError):
+            get_claims(make_token(stranger_key[0]), old_key[1])
+        claims, upstream = get_claims(make_token(old_key[0]), old_key[1])
+        assert claims["sub"] == "user-1"
+        assert upstream.call_count == 0
+
+    def test_failed_fetch_uses_the_turn_up(self, old_key, stranger_key):
+        forged = make_token(stranger_key[0])
+        cache_key_of_realm(old_key[1])
+        down = PublicKeyNotFound("down")
+        with mock.patch(get_fresh_key_from_upstream, side_effect=down) as up:
+            verifier = DjangoTokenVerifier(
+                access_token=forged,
+                host=HOST,
+                realm=REALM,
+                algorithms=["RS256"],
+                audience=AUDIENCE,
+            )
+            with pytest.raises(PublicKeyNotFound):
+                verifier.get_claims()
+        assert up.call_count == 1
+        cache_key_of_realm(old_key[1])
+        with pytest.raises(JWTDecodeError) as e:
+            get_claims(forged, old_key[1])
+        assert e.value.upstream.call_count == 0
+
+    def test_limit_is_per_realm(self, old_key, stranger_key):
+        cache_key_of_realm(old_key[1])
+        with pytest.raises(JWTDecodeError):
+            get_claims(make_token(stranger_key[0]), old_key[1])
+        assert DjangoKeyManager(host=HOST, realm="other").claim_refresh()
+        assert not DjangoKeyManager(host=HOST, realm=REALM).claim_refresh()
+
+    def test_interval_comes_from_the_setting(self, monkeypatch):
+        assert conf.KC_UTILS_KC_KEY_REFRESH_INTERVAL == 60
+        monkeypatch.setattr(conf, "KC_UTILS_KC_KEY_REFRESH_INTERVAL", 0)
+        manager = DjangoKeyManager(host=HOST, realm=REALM)
+        assert manager.claim_refresh()
+        assert manager.claim_refresh()
+
+    def test_base_manager_limits_in_memory(self, monkeypatch):
+        clock = [1000.0]
+        monkeypatch.setattr(
+            "keycloak_utils.manager.base.time.monotonic",
+            lambda: clock[0],
+        )
+        manager = BasePublicKeyManager(host=HOST, realm=REALM)
+        assert manager.claim_refresh()
+        assert not BasePublicKeyManager(host=HOST, realm=REALM).claim_refresh()
+        assert BasePublicKeyManager(host=HOST, realm="other").claim_refresh()
+        clock[0] += 60
+        assert manager.claim_refresh()
 
 
 class TestBeforeAfter:

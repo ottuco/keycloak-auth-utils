@@ -53,8 +53,10 @@ def rotated_key():
 @pytest.fixture(autouse=True)
 def clear_key_cache():
     AsyncFastAPIKeyManager._cache.clear()
+    AsyncFastAPIKeyManager._refreshed_at.clear()
     yield
     AsyncFastAPIKeyManager._cache.clear()
+    AsyncFastAPIKeyManager._refreshed_at.clear()
 
 
 def make_token(private_key) -> str:
@@ -96,6 +98,15 @@ class TestAsyncKeyRotation:
         with pytest.raises(JWTDecodeError) as e:
             run(make_token(old_key[0]), rotated_key[1], rotated_key[1])
         assert e.value.upstream.await_count == 1
+
+    def test_second_bad_signature_does_not_fetch_again(self, old_key, rotated_key):
+        forged = make_token(rotated_key[0])
+        with pytest.raises(JWTDecodeError) as first:
+            run(forged, old_key[1], old_key[1])
+        with pytest.raises(JWTDecodeError) as second:
+            run(forged, old_key[1], old_key[1])
+        assert first.value.upstream.await_count == 1
+        assert second.value.upstream.await_count == 0
 
     def test_unchanged_key_needs_no_fetch(self, old_key):
         claims, upstream = run(make_token(old_key[0]), old_key[1], old_key[1])

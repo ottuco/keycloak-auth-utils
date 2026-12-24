@@ -153,7 +153,12 @@ The realm public key is cached (Django: `KC_UTILS_KC_PUBLIC_KEY_TTL` seconds, de
 600). When a token's signature does not match the cached key, for example after the
 realm key was rotated, the verifier fetches the key once more and checks the token
 again; an INFO line in the `keycloak_utils.verifier.base` log names the realm. If
-the signature still does not match, the token is refused as before (401). A token
+the signature still does not match, the token is refused as before (401). Anyone can
+send a token with a bad signature, so this fetch happens at most once per realm in
+`KC_UTILS_KC_KEY_REFRESH_INTERVAL` seconds (default 60, `0` for no limit; outside
+Django the key manager's `refresh_interval`); in between, a bad signature is refused
+without a call to Keycloak. Django keeps the limit in its cache, so it holds across
+the workers that share the cache; the other managers keep it per process. A token
 signed by a key the realm no longer has is refused once the cache holds the new key.
 
 The calls to Keycloak (the realm key, the SSO token request) time out after
@@ -482,6 +487,10 @@ in Keycloak.
   signed by the old key is refused once the new key is cached. A second signature
   failure is a normal 401. This applies to `DjangoTokenVerifier`,
   `FastAPITokenVerifier` and `AsyncFastAPITokenVerifier`.
+* A bad signature fetches the key at most once per realm in
+  **`KC_UTILS_KC_KEY_REFRESH_INTERVAL`** seconds (default 60), so forged tokens
+  cannot make a call to Keycloak each. A real key rotation that falls inside the
+  interval after such a fetch is picked up when the interval ends.
 * `DjangoKeyManager.clear_cache` now deletes the cached key (it did nothing), so
   `get_key(force=True)` really fetches a new one.
 * The Django key cache TTL drops from 1 day to **10 minutes**, set by the new setting
@@ -657,6 +666,7 @@ These environment variables are required for integrating Keycloak utilities into
 | `KC_UTILS_CONSUMER_QUEUES`     | `{}`                      | The dictionary of queues that needs to be created and synced keys are types, values are lists of queue names. |
 | `KC_UTILS_MESSAGE_MAX_RETRIES` | `10`                      | Integer defining the maximum rertries of a failed message before discpose, defaults to `10`                   |
 | `KC_UTILS_KC_PUBLIC_KEY_TTL`   | `600`                     | Seconds the realm public key stays in the Django cache. A bad signature fetches the key again in any case.    |
+| `KC_UTILS_KC_KEY_REFRESH_INTERVAL` | `60`                  | Seconds between two key fetches that a bad token signature may cause, per realm. `0` turns the limit off.     |
 | `KC_UTILS_KC_CONNECT_TIMEOUT`  | `5`                       | Seconds to connect to Keycloak (realm key, SSO token request).                                                |
 | `KC_UTILS_KC_READ_TIMEOUT`     | `10`                      | Seconds to wait for Keycloak's answer (realm key, SSO token request).                                         |
 | `KC_UTILS_PREDEFINED_ROLES_PROVIDER` | ``                      |String pointing to the resolver responsible of returning predefined roles to kc_lib, Should be set or else lib will raise an error if predefined roles sync class is called|

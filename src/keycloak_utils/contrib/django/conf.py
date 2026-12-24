@@ -22,6 +22,12 @@ KC_UTILS_AUTH_SCHEME: str = getattr(settings, "KC_UTILS_AUTH_SCHEME", "Bearer")
 # Seconds the realm public key stays in the Django cache. A token whose signature
 # does not match the cached key fetches the key once more in any case.
 KC_UTILS_KC_PUBLIC_KEY_TTL: int = getattr(settings, "KC_UTILS_KC_PUBLIC_KEY_TTL", 600)
+# Seconds between two such fetches per realm; 0 turns the limit off.
+KC_UTILS_KC_KEY_REFRESH_INTERVAL: float = getattr(
+    settings,
+    "KC_UTILS_KC_KEY_REFRESH_INTERVAL",
+    60,
+)
 # Timeouts in seconds for the calls to Keycloak (public key, SSO token request).
 KC_UTILS_KC_CONNECT_TIMEOUT: float = getattr(
     settings,

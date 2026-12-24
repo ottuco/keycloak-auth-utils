@@ -23,6 +23,18 @@ class DjangoKeyManager(BasePublicKeyManager):
 
         return conf.KC_UTILS_KC_CONNECT_TIMEOUT, conf.KC_UTILS_KC_READ_TIMEOUT
 
+    def get_refresh_interval(self) -> float:
+        from ..contrib.django import conf
+
+        return conf.KC_UTILS_KC_KEY_REFRESH_INTERVAL
+
+    def claim_refresh(self) -> bool:
+        # In the Django cache, so the limit holds across the workers sharing it.
+        interval = self.get_refresh_interval()
+        if interval <= 0:
+            return True
+        return cache.add(f"{self.cache_key}_refresh", 1, timeout=interval)
+
     def set_key(self, key: str, *args, **kwargs) -> str:
         cache.set(self.cache_key, key, timeout=self.ttl)
         return key
