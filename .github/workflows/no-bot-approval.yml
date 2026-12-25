@@ -1,5 +1,7 @@
 # A bot's approval never counts: a person must approve (ottuco/.github#76).
-# Thin caller for the org-wide reusable workflow; it dismisses approvals bots submit.
+# Copy of the job in ottuco/.github no-bot-approval.yml (v1), because this repository is
+# public and can't call a workflow from the private ottuco/.github (#164656). Keep it in
+# step with that file.
 name: No Bot Approval
 on:
   pull_request_review:
@@ -8,4 +10,20 @@ permissions:
   pull-requests: write
 jobs:
   dismiss:
-    uses: ottuco/.github/.github/workflows/no-bot-approval.yml@v1
+    name: Dismiss bot approval
+    if: github.event.review.state == 'approved' && github.event.review.user.type == 'Bot'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Dismiss the approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REVIEW_ID: ${{ github.event.review.id }}
+          REVIEWER: ${{ github.event.review.user.login }}
+        run: |
+          set -euo pipefail
+          gh api -X PUT "repos/${REPO}/pulls/${PR_NUMBER}/reviews/${REVIEW_ID}/dismissals" \
+            -f message="Bot approvals don't count, a person must approve." -f event=DISMISS > /dev/null
+          echo "dismissed the approval of ${REVIEWER} (review ${REVIEW_ID})."
