@@ -52,3 +52,10 @@ class JWTDecodeError(AuthInterruptedError):
     """
     Error while decoding the JWT token
     """
+
+
+class JWTSignatureError(JWTDecodeError):
+    """
+    The token signature does not match the public key, e.g. after a realm key
+    rotation. The token verifiers fetch the key once more on this error.
+    """

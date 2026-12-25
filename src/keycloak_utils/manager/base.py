@@ -1,4 +1,6 @@
 import asyncio
+import threading
+import time
 import typing
 from functools import lru_cache
 
@@ -9,6 +11,14 @@ from ..errors import PublicKeyNotFound
 
 class BasePublicKeyManager:
     ttl: int = 60 * 60 * 24  # 1 day
+    # Timeouts in seconds for the call to Keycloak.
+    connect_timeout: float = 5
+    read_timeout: float = 10
+    # Seconds between two key fetches that a bad token signature may cause, per
+    # realm. 0 turns the limit off.
+    refresh_interval: float = 60
+    _refreshed_at: dict = {}
+    _refresh_lock = threading.Lock()
     host: str
     realm: str
 
@@ -24,8 +34,41 @@ class BasePublicKeyManager:
     def url_realm(self) -> str:
         return f"https://{self.host}/auth/realms/{self.realm}"
 
+    def get_timeout(self) -> tuple[float, float]:
+        """``(connect, read)`` timeout of the call to Keycloak, in seconds."""
+        return self.connect_timeout, self.read_timeout
+
+    def get_refresh_interval(self) -> float:
+        return self.refresh_interval
+
+    def claim_refresh(self) -> bool:
+        """
+        Whether a bad signature may fetch the realm key now. Anyone can send a
+        token with a bad signature, so without a limit each one costs a call to
+        Keycloak. A fetch that fails uses the turn up as well.
+        """
+        interval = self.get_refresh_interval()
+        if interval <= 0:
+            return True
+        key = (self.host, self.realm)
+        now = time.monotonic()
+        with self._refresh_lock:
+            last = self._refreshed_at.get(key)
+            if last is not None and now - last < interval:
+                return False
+            self._refreshed_at[key] = now
+            return True
+
     def get_fresh_key_from_upstream(self) -> str:
-        response = requests.get(self.url_realm)
+        try:
+            response = requests.get(self.url_realm, timeout=self.get_timeout())
+        except requests.RequestException as e:
+            # The error names the realm only: it can reach the API response.
+            msg = (
+                f"Public key for Keycloak realm `{self.realm}` could not be "
+                f"fetched ({e.__class__.__name__})."
+            )
+            raise PublicKeyNotFound(msg) from e
         if response.status_code != 200:
             msg = f"Public key for Keycloak realm `{self.realm}` not found."
             raise PublicKeyNotFound(msg)
@@ -52,9 +95,20 @@ class BasePublicKeyManager:
         self.set_key(key, *args, **kwargs)
         return key
 
+    def refresh_key(self, *args, **kwargs) -> str:
+        """
+        Fetch the realm key and put it in place of the cached one. The fetch
+        comes first: when it fails, the cached key stays, so one token with a
+        bad signature cannot leave the realm without a key while Keycloak is down.
+        """
+        key = self.get_fresh_pem_key()
+        self.clear_cache(*args, **kwargs)
+        self.set_key(key, *args, **kwargs)
+        return key
+
     def get_key(self, force: bool = False, *args, **kwargs) -> str:
         if force:
-            self.clear_cache(*args, **kwargs)
+            return self.refresh_key(*args, **kwargs)
         return self.get_or_set_key(*args, **kwargs)
 
 
@@ -106,5 +160,11 @@ class BaseAsyncPublicKeyManager(BasePublicKeyManager):
     # type: ignore[override]
     async def get_key(self, force: bool = False, *args, **kwargs) -> str:
         if force:
-            await self.clear_cache(*args, **kwargs)
+            return await self.refresh_key(*args, **kwargs)
         return await self.get_or_set_key(*args, **kwargs)
+
+    async def refresh_key(self, *args, **kwargs) -> str:  # type: ignore[override]
+        # Fetch first, as in the base class: a failed fetch keeps the cached key.
+        key = await self.get_fresh_pem_key()
+        await self.set_key(key, *args, **kwargs)
+        return key

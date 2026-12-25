@@ -6,7 +6,7 @@ from functools import wraps
 
 import jwt
 
-from .errors import JWTDecodeError
+from .errors import JWTDecodeError, JWTSignatureError
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +39,8 @@ def verify_token(
             audience=audience,
             options={"require": required},
         )
+    except jwt.InvalidSignatureError as e:
+        raise JWTSignatureError(str(e)) from e
     except jwt.InvalidTokenError as e:
         raise JWTDecodeError(str(e)) from e
     if issuer is not None:

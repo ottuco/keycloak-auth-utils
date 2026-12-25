@@ -1,8 +1,11 @@
+import logging
 import typing
-from functools import lru_cache
 
+from ..errors import JWTSignatureError
 from ..manager.base import BasePublicKeyManager
 from ..utils import verify_token
+
+log = logging.getLogger(__name__)
 
 IssuerSetting = typing.Optional[typing.Union[str, typing.Sequence[str]]]
 
@@ -40,6 +43,14 @@ def expected_issuers(issuer: IssuerSetting, realm: str, host: str) -> list[str]:
     return [item.strip().replace("{realm}", realm) for item in items]
 
 
+def log_key_refresh(realm: str) -> None:
+    log.info(
+        "Keycloak token signature does not match the cached public key of realm "
+        "%s; fetching the key again.",
+        realm,
+    )
+
+
 class BaseTokenVerifier:
     manager: typing.Type[BasePublicKeyManager]
 
@@ -63,12 +74,27 @@ class BaseTokenVerifier:
         """The issuer override: the ``issuer`` argument, else framework settings."""
         return self.issuer
 
-    @lru_cache
     def get_claims(self, force=False, *args, **kwargs) -> dict:
         """
         Verify the token using Public Key
+
+        On a signature that does not match the cached key (the realm key may have
+        been rotated) the key is fetched once more and the token checked again,
+        at most once per realm in the manager's refresh interval.
         """
-        manager = self.manager(host=self.host, realm=self.realm)
+        try:
+            return self.verify_with_key(force=force)
+        except JWTSignatureError:
+            if force or not self.get_manager().claim_refresh():
+                raise
+            log_key_refresh(self.realm)
+            return self.verify_with_key(force=True)
+
+    def get_manager(self) -> BasePublicKeyManager:
+        return self.manager(host=self.host, realm=self.realm)
+
+    def verify_with_key(self, force: bool = False) -> dict:
+        manager = self.get_manager()
         public_key = manager.get_key(force=force)
         return verify_token(
             access_token=self.access_token,
