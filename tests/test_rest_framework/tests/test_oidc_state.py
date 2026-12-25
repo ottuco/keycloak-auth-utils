@@ -190,6 +190,37 @@ class TestLogoutCallbackState:
         assert request.session[SESSION_KEY] == str(user.pk)
 
 
+class TestErrorCallbackState:
+    """Only an `error` that answers this session's own login signs the user out."""
+
+    @pytest.mark.parametrize("params", [{}, {"state": "other"}], ids=["missing", "different"])
+    def test_error_without_the_login_state_keeps_the_user(self, user, params):
+        request = _request(
+            "/oidc/callback",
+            {"error": "access_denied", **params},
+            session={**AUTH_SESSION, SESSION_KEY: str(user.pk)},
+            user=user,
+        )
+
+        response = views.CallbackView.as_view()(request)
+
+        assert response["Location"] == "/error?error=access_denied"
+        assert request.session[SESSION_KEY] == str(user.pk)
+
+    def test_error_with_the_login_state_signs_the_user_out(self, user):
+        request = _request(
+            "/oidc/callback",
+            {"error": "access_denied", "state": "state-1"},
+            session={**AUTH_SESSION, SESSION_KEY: str(user.pk)},
+            user=user,
+        )
+
+        response = views.CallbackView.as_view()(request)
+
+        assert response["Location"] == "/error?error=access_denied"
+        assert SESSION_KEY not in request.session
+
+
 class TestLoggedError:
     def test_error_is_cut_and_has_no_line_breaks(self, caplog):
         error = "access_denied\r\nFAKE LOG LINE\n" + "x" * 500 + "\u2028tail"
