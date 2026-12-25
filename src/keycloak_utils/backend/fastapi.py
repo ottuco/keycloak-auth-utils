@@ -16,13 +16,7 @@ class AsyncFastAPIKeycloakAuthBackend(APIAuthMixin, BaseKCAuthBackend):
         """Verify the access token asynchronously."""
 
         try:
-            verifier = self.verifier(
-                access_token=token,
-                host=self.kc_host,
-                realm=self.kc_realm,
-                algorithms=self.kc_algorithms,
-                audience=self.kc_audience,
-            )
+            verifier = self.verifier(**self.get_verifier_kwargs(token))
             claims = await verifier.get_claims()
             return await sync_to_async(self.post_authenticate_hooks)(claims)
         except JWTDecodeError as e:

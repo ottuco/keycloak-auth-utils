@@ -29,6 +29,12 @@ class DjangoKeycloakSSOAuthBackend(BaseKCAuthBackend):
             f"{self.kc_realm}/protocol/openid-connect/token"
         )
 
+    def get_timeout(self) -> tuple[float, float]:
+        """``(connect, read)`` timeout of the token request, in seconds."""
+        from ..contrib.django import conf
+
+        return conf.KC_UTILS_KC_CONNECT_TIMEOUT, conf.KC_UTILS_KC_READ_TIMEOUT
+
     def get_token_request_payload(self) -> dict:
         """
         {
@@ -46,10 +52,19 @@ class DjangoKeycloakSSOAuthBackend(BaseKCAuthBackend):
         headers = {"Content-Type": "application/x-www-form-urlencoded"}
         data = self.get_token_request_payload()
         try:
-            response = requests.post(self.token_url, headers=headers, data=data)
+            response = requests.post(
+                self.token_url,
+                headers=headers,
+                data=data,
+                timeout=self.get_timeout(),
+            )
             response.raise_for_status()
         except requests.exceptions.HTTPError as e:
             raise self.AuthError(str(e))
+        except requests.RequestException as e:
+            # Timeout or connection error: name the kind, not the Keycloak URL.
+            msg = f"Keycloak token request failed ({e.__class__.__name__})."
+            raise self.AuthError(msg) from e
 
         result = response.json()
         access_token = result.get("access_token", "")

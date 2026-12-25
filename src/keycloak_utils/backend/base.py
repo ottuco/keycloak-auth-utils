@@ -1,7 +1,7 @@
 import typing
 
 from ..errors import AuthInterruptedError, JWTDecodeError
-from ..verifier.base import BaseTokenVerifier
+from ..verifier.base import BaseTokenVerifier, IssuerSetting
 
 
 def _safe_decode(s: typing.Union[bytes, str]) -> str:
@@ -56,6 +56,9 @@ class BaseKCAuthBackend:
     kc_realm: str
     kc_algorithms: list[str]
     kc_audience: str
+    # Accepted token issuer(s); None means the realm URL the key comes from
+    # (Django: KC_UTILS_KC_ISSUER). "{realm}" is replaced by the realm.
+    kc_issuer: IssuerSetting = None
 
     verifier: typing.Type[BaseTokenVerifier]
     AuthError = AuthInterruptedError
@@ -68,6 +71,7 @@ class BaseKCAuthBackend:
         algorithms: typing.Optional[list[str]] = None,
         audience: typing.Optional[str] = None,
         *args,
+        issuer: IssuerSetting = None,
         **kwargs,
     ):
         self.request = request
@@ -75,6 +79,7 @@ class BaseKCAuthBackend:
         self.kc_realm = realm or self.get_kc_realm()
         self.kc_algorithms = algorithms or self.get_kc_algorithms()
         self.kc_audience = audience or self.get_kc_audience()
+        self.kc_issuer = issuer or self.get_kc_issuer()
 
     def get_kc_audience(self) -> str:
         try:
@@ -120,21 +125,32 @@ class BaseKCAuthBackend:
             )
             raise NotImplementedError(msg)
 
+    def get_kc_issuer(self) -> IssuerSetting:
+        return self.kc_issuer
+
     def post_authenticate_hooks(self, claims: dict) -> dict:
         """
         This method is called after obtaining the claims from the token.
         """
         return claims
 
+    def get_verifier_kwargs(self, token: str) -> dict:
+        kwargs = {
+            "access_token": token,
+            "host": self.kc_host,
+            "realm": self.kc_realm,
+            "algorithms": self.kc_algorithms,
+            "audience": self.kc_audience,
+        }
+        # Only when set: a service's own verifier may not take ``issuer``. The
+        # library's verifiers check the issuer without it too.
+        if self.kc_issuer:
+            kwargs["issuer"] = self.kc_issuer
+        return kwargs
+
     def verify_access_token(self, token: str) -> dict:
         try:
-            verifier = self.verifier(
-                access_token=token,
-                host=self.kc_host,
-                realm=self.kc_realm,
-                algorithms=self.kc_algorithms,
-                audience=self.kc_audience,
-            )
+            verifier = self.verifier(**self.get_verifier_kwargs(token))
             claims = verifier.get_claims()
             return self.post_authenticate_hooks(claims)
         except JWTDecodeError as e:

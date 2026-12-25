@@ -10,7 +10,31 @@ KC_UTILS_KC_ALGORITHMS: list[str] = getattr(
     ["RS256"],
 )
 KC_UTILS_KC_AUDIENCE: str = getattr(settings, "KC_UTILS_KC_AUDIENCE", "")
+# Accepted token issuer ("iss"), one string or a list; "{realm}" is replaced by the
+# realm. Empty: https://<KC host>/auth/realms/<realm>, the URL the key comes from.
+# Set it when tokens are issued under another name than the host the service uses.
+KC_UTILS_KC_ISSUER: str | list[str] | None = getattr(
+    settings,
+    "KC_UTILS_KC_ISSUER",
+    None,
+)
 KC_UTILS_AUTH_SCHEME: str = getattr(settings, "KC_UTILS_AUTH_SCHEME", "Bearer")
+# Seconds the realm public key stays in the Django cache. A token whose signature
+# does not match the cached key fetches the key once more in any case.
+KC_UTILS_KC_PUBLIC_KEY_TTL: int = getattr(settings, "KC_UTILS_KC_PUBLIC_KEY_TTL", 600)
+# Seconds between two such fetches per realm; 0 turns the limit off.
+KC_UTILS_KC_KEY_REFRESH_INTERVAL: float = getattr(
+    settings,
+    "KC_UTILS_KC_KEY_REFRESH_INTERVAL",
+    60,
+)
+# Timeouts in seconds for the calls to Keycloak (public key, SSO token request).
+KC_UTILS_KC_CONNECT_TIMEOUT: float = getattr(
+    settings,
+    "KC_UTILS_KC_CONNECT_TIMEOUT",
+    5,
+)
+KC_UTILS_KC_READ_TIMEOUT: float = getattr(settings, "KC_UTILS_KC_READ_TIMEOUT", 10)
 
 KC_UTILS_OIDC_AUTHORIZATION_URL: str = getattr(
     settings,
