@@ -221,6 +221,30 @@ class TestErrorCallbackState:
         assert SESSION_KEY not in request.session
 
 
+class TestRefusedStateIsLogged:
+    @pytest.mark.parametrize(
+        ("params", "session"),
+        [
+            ({"code": "c", "session_state": "kc", "state": "guess-9"}, AUTH_SESSION),
+            ({"state": "guess-9"}, {**AUTH_SESSION, "session_logout_state": "state-1"}),
+        ],
+        ids=["login", "logout"],
+    )
+    def test_refused_state_leaves_one_warning_without_its_value(
+        self, user, caplog, params, session
+    ):
+        request = _request("/oidc/callback", params, session=session)
+
+        with caplog.at_level(logging.WARNING, logger=views.__name__):
+            views.CallbackView.as_view()(request)
+
+        [record] = caplog.records
+        assert record.levelno == logging.WARNING
+        assert "state" in record.getMessage()
+        assert "guess-9" not in record.getMessage()
+        assert "state-1" not in record.getMessage()
+
+
 class TestLoggedError:
     def test_error_is_cut_and_has_no_line_breaks(self, caplog):
         error = "access_denied\r\nFAKE LOG LINE\n" + "x" * 500 + "\u2028tail"
