@@ -197,6 +197,7 @@ class CallbackView(View):
     ) -> HttpResponse:
         url: str = failure_url
         if not _state_matches(request, "session_auth_state"):
+            log.warning("Refused an OIDC login callback: missing or wrong state")
             request.session.save()
             url += f"?{urlencode({'error': 'OIDC authenticate callback, bad state error'})}"
             return HttpResponseRedirect(url)
@@ -236,6 +237,7 @@ class CallbackView(View):
                 auth.logout(request)
             url = next_url
         else:
+            log.warning("Refused an OIDC logout callback: missing or wrong state")
             request.session.save()
             url += f"?{urlencode({'error': 'OIDC logout callback, bad session state error'})}"
 
