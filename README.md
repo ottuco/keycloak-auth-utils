@@ -108,6 +108,66 @@ curl --location 'https://localhost:8443/path/to/resource/' \
   * `JWT_ACCESS_TOKEN` with the actual access token.
   * `AUTH_SCHEME` with the actual auth scheme. For example, `Bearer` or `Token` or anything you defined with `auth_scheme` class attribute.
 
+## Token checks
+
+Every token must be signed by the realm's key, carry `exp` (and `aud` when an
+audience is set) and come from the expected issuer. The expected issuer (`iss`)
+is the URL the library fetches the realm key from:
+`https://<kc_host>/auth/realms/<realm>` (a trailing slash in `kc_host` is dropped,
+and the host is also accepted in lower case). A token from another realm or another
+host is refused with `Invalid issuer` (401 on an API), and a warning in the
+`keycloak_utils.utils` log names the expected and the received issuer. On the Django
+SSO login (`oidc/callback`) the same refusal sends the user back with the error
+`User not found or User is not active`: check that warning first.
+
+When tokens are issued under another name than the host the service uses (for
+example the service reaches Keycloak by an internal name), set the issuer
+explicitly. It takes one value or a list, and `{realm}` is replaced by the realm.
+The setting **replaces** the built issuer, so list every name tokens are issued
+under, the `kc_host` one included if tokens also come from it. Spaces around an
+item are dropped. Anything other than a string or a list of non-empty strings raises
+a `TypeError` that names the setting:
+
+```python
+# Django settings
+KC_UTILS_KC_ISSUER = [
+    "https://sso.example.com/auth/realms/{realm}",
+    "https://keycloak.internal/auth/realms/{realm}",
+]
+
+# FastAPI (or any backend class)
+class BearerAuthBackend(FastAPIKeycloakAuthBackend):
+    kc_host = "keycloak.internal"
+    kc_realm = "test"
+    kc_issuer = "https://sso.example.com/auth/realms/{realm}"
+    ...
+
+# A verifier used directly
+DjangoTokenVerifier(token, host=..., realm=..., algorithms=..., audience=...,
+                    issuer="https://sso.example.com/auth/realms/test")
+```
+
+### Realm key refresh and timeouts
+
+The realm public key is cached (Django: `KC_UTILS_KC_PUBLIC_KEY_TTL` seconds, default
+600). When a token's signature does not match the cached key, for example after the
+realm key was rotated, the verifier fetches the key once more and checks the token
+again; an INFO line in the `keycloak_utils.verifier.base` log names the realm. If
+the signature still does not match, the token is refused as before (401). Anyone can
+send a token with a bad signature, so this fetch happens at most once per realm in
+`KC_UTILS_KC_KEY_REFRESH_INTERVAL` seconds (default 60, `0` for no limit; outside
+Django the key manager's `refresh_interval`); in between, a bad signature is refused
+without a call to Keycloak. Django keeps the limit in its cache, so it holds across
+the workers that share the cache; the other managers keep it per process. A token
+signed by a key the realm no longer has is refused once the cache holds the new key.
+
+The calls to Keycloak (the realm key, the SSO token request) time out after
+`KC_UTILS_KC_CONNECT_TIMEOUT` seconds to connect (default 5) and
+`KC_UTILS_KC_READ_TIMEOUT` seconds to read (default 10). A timeout or connection
+error raises `PublicKeyNotFound` (key) or the backend's `AuthError` (token request),
+so the request fails with a 401 instead of holding the worker. Outside Django the
+key manager reads `connect_timeout` and `read_timeout` class attributes.
+
 ## Usage Advanced
 
 ### 1. Support for multiple authentication classes/backends
@@ -439,6 +499,31 @@ in Keycloak.
 
 ### Unreleased
 
+* **Security fix — the realm key is fetched again on a bad signature** (#161494).
+  After a realm key rotation, a token signed by the new key now passes at once
+  (one extra key fetch) instead of getting 401 until the cache expires, and a token
+  signed by the old key is refused once the new key is cached. A second signature
+  failure is a normal 401. This applies to `DjangoTokenVerifier`,
+  `FastAPITokenVerifier` and `AsyncFastAPITokenVerifier`.
+* A bad signature fetches the key at most once per realm in
+  **`KC_UTILS_KC_KEY_REFRESH_INTERVAL`** seconds (default 60), so forged tokens
+  cannot make a call to Keycloak each. A real key rotation that falls inside the
+  interval after such a fetch is picked up when the interval ends.
+* `DjangoKeyManager.clear_cache` now deletes the cached key (it did nothing), so
+  `get_key(force=True)` really fetches a new one.
+* The Django key cache TTL drops from 1 day to **10 minutes**, set by the new setting
+  **`KC_UTILS_KC_PUBLIC_KEY_TTL`**. The async FastAPI manager keeps its own TTL.
+* The realm key request and the SSO token request time out: new settings
+  **`KC_UTILS_KC_CONNECT_TIMEOUT`** (default 5 s) and **`KC_UTILS_KC_READ_TIMEOUT`**
+  (default 10 s). A timeout or connection error raises `PublicKeyNotFound` / the
+  backend's `AuthError` (401) instead of blocking the worker.
+* A signature failure raises the new `JWTSignatureError`, a subclass of
+  `JWTDecodeError`, so existing `except JWTDecodeError` code is unchanged.
+* `BaseTokenVerifier.get_claims` is no longer wrapped in `lru_cache`, which kept up
+  to 128 verifiers, each holding an access token, alive for the process lifetime.
+* **Upgrade notes:** a service with a token that no realm key signed now makes one
+  key request to Keycloak per such token. Tests that assert the exact
+  `requests.get(url)` call of the key fetch must expect `timeout=(5, 10)`.
 * **OIDC `state` on the login leg (#161496).** `oidc/login` stores a random `state`
   in the session and sends it; `oidc/callback` requires it to match on the code leg
   and on the logout leg, and clears it after use. A missing or different `state`
@@ -446,6 +531,41 @@ in Keycloak.
   upgrade fail once. See "OIDC `state`" above.
 * **The logged callback `error` is cut to 200 characters with line breaks removed**,
   so a caller cannot forge log lines through it.
+
+### 0.22.0
+
+* **Security fix — tokens must expire and come from the expected issuer** (#161493).
+  `verify_token` now requires the `exp` claim, so a token without one is refused.
+  The token verifiers also check `iss`: by default it must be
+  `https://<kc_host>/auth/realms/<realm>`, the same URL the realm key is fetched
+  from, so a token of another realm (or another host) signed for the same audience
+  is no longer accepted. A refused issuer is logged with the expected and the
+  received value, never the token.
+* New setting **`KC_UTILS_KC_ISSUER`** (default unset), and `kc_issuer` on a backend
+  class or `issuer=` on a verifier: the accepted issuer, one value or a list, with
+  `{realm}` replaced by the realm. Use it when Keycloak issues tokens under another
+  name than the host the service uses.
+* `verify_token` takes a new optional `issuer` argument; without it the issuer is
+  not checked, as before.
+* A backend with its own `verifier` class keeps working: `issuer` is passed to it only
+  when `kc_issuer` is set. Such a class must check `iss` itself: the new check is in
+  the library's verifiers.
+* **Upgrade on purpose:** before you bump, compare the `iss` of a normal token with
+  `https://<KC_UTILS_KC_HOST>/auth/realms/<realm>`. If they differ (Keycloak reached
+  under more than one name), set `KC_UTILS_KC_ISSUER` in the same deploy, or every
+  request gets `401 Invalid issuer`.
+  * `KC_UTILS_KC_ISSUER` is a Django setting. A service that builds its settings
+    from environment variables must read it there itself (for example
+    `KC_UTILS_KC_ISSUER = env.list("KC_UTILS_KC_ISSUER", default=[])`) before an
+    operator can set it on a server.
+  * Back-channel logout tokens checked with `DjangoTokenVerifier` go through the same
+    `iss` check. Keycloak stamps a logout token with the issuer the session signed in
+    under, so that name must be in `KC_UTILS_KC_ISSUER` too, or the logout is refused.
+  * Tests that sign their own tokens (logout tokens included) must add `exp`.
+    Real Keycloak tokens, logout tokens included, always carry it.
+  * On the Django SSO login a refused issuer shows as `User not found or User is
+    not active`, not as a 401; the warning in the `keycloak_utils.utils` log
+    names the issuer.
 
 ### 0.21.3
 
@@ -570,6 +690,10 @@ These environment variables are required for integrating Keycloak utilities into
 | `KC_UTILS_CREATE_QUEUES`       | `{}`                      | The dictionary of queues that needs to be created keys are types, values are lists of queue names.            |
 | `KC_UTILS_CONSUMER_QUEUES`     | `{}`                      | The dictionary of queues that needs to be created and synced keys are types, values are lists of queue names. |
 | `KC_UTILS_MESSAGE_MAX_RETRIES` | `10`                      | Integer defining the maximum rertries of a failed message before discpose, defaults to `10`                   |
+| `KC_UTILS_KC_PUBLIC_KEY_TTL`   | `600`                     | Seconds the realm public key stays in the Django cache. A bad signature fetches the key again in any case.    |
+| `KC_UTILS_KC_KEY_REFRESH_INTERVAL` | `60`                  | Seconds between two key fetches that a bad token signature may cause, per realm. `0` turns the limit off.     |
+| `KC_UTILS_KC_CONNECT_TIMEOUT`  | `5`                       | Seconds to connect to Keycloak (realm key, SSO token request).                                                |
+| `KC_UTILS_KC_READ_TIMEOUT`     | `10`                      | Seconds to wait for Keycloak's answer (realm key, SSO token request).                                         |
 | `KC_UTILS_PREDEFINED_ROLES_PROVIDER` | ``                      |String pointing to the resolver responsible of returning predefined roles to kc_lib, Should be set or else lib will raise an error if predefined roles sync class is called|
 
 ### **Why These Settings Are Necessary**
