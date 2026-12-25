@@ -172,7 +172,10 @@ class CallbackView(View):
 
         if "error" in request.GET:
             log.error(_loggable(request.GET["error"]))
-            if request.user.is_authenticated:
+            # Anyone can link to this URL: only the answer to this session's own login
+            # may sign the user out.
+            own_login = _state_matches(request, "session_auth_state")
+            if own_login and request.user.is_authenticated:
                 auth.logout(request)
             url = f"{failure_url}?{urlencode({'error': request.GET['error']})}"
             return HttpResponseRedirect(url)

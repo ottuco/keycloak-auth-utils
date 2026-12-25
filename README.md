@@ -356,6 +356,9 @@ A login must start at `oidc/login`: a callback for an authorization request your
 service builds itself is refused unless it stores the same `state` under
 `session_auth_state`.
 
+An `error` callback goes to the `error` target as before, but signs a signed-in user
+out only when it carries the `state` of this session's login.
+
 The `error` parameter of a callback is logged with its line breaks removed and cut
 to 200 characters. The redirect to the `error` target still carries the full value.
 
@@ -529,6 +532,8 @@ in Keycloak.
   and on the logout leg, and clears it after use. A missing or different `state`
   ends on the `error` target and does not sign in. Logins in flight during the
   upgrade fail once. See "OIDC `state`" above.
+* **An `error` callback without the login's `state` no longer signs the user out**: a
+  link to `oidc/callback?error=x` used to end the session of whoever opened it.
 * **The logged callback `error` is cut to 200 characters with line breaks removed**,
   so a caller cannot forge log lines through it.
 
