@@ -500,7 +500,7 @@ in Keycloak.
 
 ## Release notes
 
-### Unreleased
+### 0.22.0
 
 * **The Celery sync task carries no Keycloak admin credential** (#161495).
   `sync_keycloak -delegate-celery` sends `(classpath, *args)` with `realm_name` as a
@@ -550,9 +550,6 @@ in Keycloak.
   link to `oidc/callback?error=x` used to end the session of whoever opened it.
 * **The logged callback `error` is cut to 200 characters with line breaks removed**,
   so a caller cannot forge log lines through it.
-
-### 0.22.0
-
 * **Security fix — tokens must expire and come from the expected issuer** (#161493).
   `verify_token` now requires the `exp` claim, so a token without one is refused.
   The token verifiers also check `iss`: by default it must be
