@@ -254,20 +254,37 @@ class Command(BaseCommand):
                 sync_instance = sync_class(*extra_args)
                 sync_instance.run_routine()
 
+    @staticmethod
+    def _settings_admin_config():
+        return {
+            "server_url": KC_UTILS_KC_SERVER_URL,
+            "username": KC_UTILS_KC_ADMIN_USER,
+            "password": KC_UTILS_KC_ADMIN_PASSWORD,
+            "client_id": KC_UTILS_KC_ADMIN_ID,
+            "user_realm_name": KC_UTILS_KC_ADMIN_REALM,
+        }
+
     def async_handle(self, options):
         TASK = "keycloak_utils.sync.run_sync_routine_by_class_name"
         from celery import current_app
 
-        self.kc_admin_config |= {"realm_name": options["realm_name"]}
+        # The worker signs in with its own KC_UTILS_KC_SERVER_URL and
+        # KC_UTILS_KC_ADMIN_* settings: no credential goes into the task arguments,
+        # so the CLI overrides reach only the command's connection check in handle().
+        if self.kc_admin_config != self._settings_admin_config():
+            logger.warning(
+                "-delegate-celery: the Celery worker connects with its own "
+                "KC_UTILS_KC_SERVER_URL and KC_UTILS_KC_ADMIN_* settings; the "
+                "--server-url/--admin-* options given here do not reach it.",
+            )
 
         for option, config in self.sync_routines.items():
             if options.get(option):
-                task_args = [self.kc_admin_config, config["classpath"]] + config[
-                    "extra_args"
-                ](self)
+                task_args = [config["classpath"]] + config["extra_args"](self)
                 task = current_app.send_task(
                     TASK,
                     args=tuple(task_args),
+                    kwargs={"realm_name": options["realm_name"]},
                     soft_time_limit=config.get("soft_time_limit"),
                 )
 
